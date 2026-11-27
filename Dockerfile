@@ -8,13 +8,28 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# Copy the whole repo, then use the app folder whether it is at the repo root
-# or inside a "portfolio/" subfolder (as in the zip).
+# Copy the whole repo. It may contain the app files directly, inside a "portfolio/"
+# folder, or only as a .zip file; all three cases are handled below.
 COPY . /src
-RUN if [ -f /src/requirements.txt ]; then cp -a /src/. /app/; \
-    elif [ -f /src/portfolio/requirements.txt ]; then cp -a /src/portfolio/. /app/; \
-    else echo "ERROR: requirements.txt not found in repo root or portfolio/" && ls -la /src && exit 1; fi \
-    && rm -rf /src /app/.env /app/tests /app/__pycache__
+RUN python - <<'PY'
+import glob, os, shutil, zipfile
+src, dst = "/src", "/app"
+# If the repo holds a .zip, extract it (Python's zipfile, no unzip tool needed)
+for z in glob.glob(os.path.join(src, "*.zip")):
+    zipfile.ZipFile(z).extractall(os.path.join(src, "_unzipped"))
+# Find the folder that contains requirements.txt
+hits = [r for r, d, f in os.walk(src) if "requirements.txt" in f and "node_modules" not in r]
+if not hits:
+    raise SystemExit("ERROR: requirements.txt not found anywhere in the repo:\n" + "\n".join(
+        os.path.join(r, n) for r, d, f in os.walk(src) for n in f))
+root = min(hits, key=len)
+print("App root found at:", root)
+shutil.copytree(root, dst, dirs_exist_ok=True)
+for p in (".env", "tests"):
+    q = os.path.join(dst, p)
+    shutil.rmtree(q) if os.path.isdir(q) else (os.path.exists(q) and os.remove(q))
+shutil.rmtree(src)
+PY
 
 RUN pip install -r requirements.txt gunicorn
 
